@@ -1,0 +1,33 @@
+*.tfstate
+*.tfstate.*
+.terraform/
+terraform.tfvars
+*.pem
+*.key
+ansible/inventory.ini
+ansible/*.retry
+__pycache__/
+
+# More Terraform local files (may hold OCIDs, keys, plans)
+*.auto.tfvars
+*.auto.tfvars.json
+*.tfvars.json
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+
+# SSH private keys
+id_rsa*
+id_ed25519*
+id_ecdsa*
+!*.pub
+
+# Generated WireGuard configs and client files (contain private keys)
+*.conf
+*.conf.base
+clients/
+client-configs/
+out/
+output/
+*.png

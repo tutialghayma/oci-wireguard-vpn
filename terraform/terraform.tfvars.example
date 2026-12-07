@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars and fill in. NEVER commit terraform.tfvars.
+
+tenancy_ocid     = "ocid1.tenancy.oc1..xxxxxxxx"
+user_ocid        = "ocid1.user.oc1..xxxxxxxx"
+fingerprint      = "aa:bb:cc:..."
+private_key_path = "~/.oci/oci_api_key.pem" # keep the key outside this repo
+
+# Home region: permanent, chosen at Oracle signup. Frankfurt = appear in Germany.
+region = "eu-frankfurt-1"
+
+# Generate with: ssh-keygen -t ed25519 -f ~/.ssh/family-vpn
+ssh_public_key = "ssh-ed25519 AAAA... you@phone"
+
+# Restrict SSH to your own IP (check https://ifconfig.me). WireGuard stays open on UDP/51820.
+ssh_allowed_cidr = "0.0.0.0/0"
+
+# Default shape is the reliable one. For the faster Arm shape (capacity permitting):
+# instance_shape = "VM.Standard.A1.Flex"
+# a1_ocpus       = 1
+# a1_memory_gb   = 6

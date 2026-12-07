@@ -1,0 +1,18 @@
+[Interface]
+Address = {{ wg_server_ip }}/24
+ListenPort = {{ wg_port }}
+PrivateKey = {{ wireguard_server_private_key }}
+SaveConfig = false
+
+# NAT tunnel traffic to the internet via the instance's real egress
+# interface (ens3 / enp0s6 on Oracle images, detected by Ansible).
+PostUp = iptables -I INPUT 1 -i %i -j ACCEPT; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; iptables -t nat -A POSTROUTING -o {{ wireguard_egress_interface }} -j MASQUERADE
+PostDown = iptables -D INPUT -i %i -j ACCEPT; iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -o {{ wireguard_egress_interface }} -j MASQUERADE
+
+{% for peer in wg_peers %}
+[Peer]
+# {{ peer.name }}
+PublicKey = {{ peer.public_key }}
+AllowedIPs = {{ peer.allowed_ips }}
+{% endfor %}
+# Device peers added by add-device.sh are appended below this line.

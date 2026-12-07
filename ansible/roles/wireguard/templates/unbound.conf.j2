@@ -1,0 +1,16 @@
+server:
+  # Family VPN resolver. No logging, answers only inside the tunnel.
+  verbosity: 0
+  logfile: ""
+  interface: {{ wg_server_ip }}
+  port: 53
+  do-ip4: yes
+  do-ip6: no
+  do-udp: yes
+  do-tcp: yes
+  access-control: {{ wg_subnet }} allow
+  hide-identity: yes
+  hide-version: yes
+  qname-minimisation: yes
+  harden-glue: yes
+  use-caps-for-id: yes

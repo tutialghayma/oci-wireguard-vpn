@@ -1,0 +1,162 @@
+---
+- name: Install packages
+  ansible.builtin.apt:
+    name:
+      - wireguard
+      - qrencode
+      - unbound
+      - iptables-persistent
+      - unattended-upgrades
+    update_cache: true
+    state: present
+
+- name: Apply unattended security upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Enable IP forwarding and disable IPv6 (leak protection)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-family-vpn.conf
+    mode: "0644"
+    content: |
+      # Forward client traffic out of the tunnel.
+      net.ipv4.ip_forward=1
+      # The server has no IPv6 egress. Disabling IPv6 here means IPv6
+      # packets arriving through the tunnel are dropped, never leaked.
+      net.ipv6.conf.all.disable_ipv6=1
+      net.ipv6.conf.default.disable_ipv6=1
+  notify: Reload sysctl
+
+- name: Create WireGuard directory
+  ansible.builtin.file:
+    path: "{{ wg_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Check for existing server key
+  ansible.builtin.stat:
+    path: "{{ wg_dir }}/server_private.key"
+  register: wireguard_server_key
+
+- name: Generate server keypair
+  ansible.builtin.command: >
+    sh -c 'umask 077 && wg genkey > {{ wg_dir }}/server_private.key
+    && wg pubkey < {{ wg_dir }}/server_private.key > {{ wg_dir }}/server_public.key'
+  changed_when: true
+  when: not wireguard_server_key.stat.exists
+
+- name: Read server private key
+  ansible.builtin.slurp:
+    src: "{{ wg_dir }}/server_private.key"
+  register: wireguard_server_private_key_b64
+
+- name: Detect egress interface
+  ansible.builtin.set_fact:
+    wireguard_egress_interface: "{{ ansible_facts.default_ipv4.interface }}"
+    wireguard_server_private_key: "{{ wireguard_server_private_key_b64.content | b64decode | trim }}"
+
+- name: Write Unbound recursive resolver config (no logging)
+  ansible.builtin.template:
+    src: unbound.conf.j2
+    dest: /etc/unbound/unbound.conf.d/family-vpn.conf
+    mode: "0644"
+  notify: Restart unbound
+
+- name: Write WireGuard server config (created once; devices are managed by scripts)
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "{{ wg_dir }}/wg0.conf"
+    mode: "0600"
+    force: false
+  notify: Restart wireguard
+
+- name: Keep a copy of the base config for the device scripts
+  ansible.builtin.copy:
+    src: "{{ wg_dir }}/wg0.conf"
+    dest: "{{ wg_dir }}/wg0.conf.base"
+    mode: "0600"
+    remote_src: true
+
+- name: Record the public endpoint for the device scripts
+  ansible.builtin.copy:
+    dest: "{{ wg_dir }}/endpoint"
+    mode: "0600"
+    content: "{{ ansible_host }}\n"
+
+- name: Check WireGuard firewall input rule
+  ansible.builtin.command: iptables -C INPUT -p udp --dport {{ wg_port }} -j ACCEPT
+  register: wireguard_input_rule
+  failed_when: false
+  changed_when: false
+
+- name: Insert WireGuard rule at the top of INPUT (above the Oracle image REJECT rule)
+  ansible.builtin.command: iptables -I INPUT 1 -p udp --dport {{ wg_port }} -j ACCEPT
+  changed_when: true
+  when: wireguard_input_rule.rc != 0
+  notify: Persist iptables
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make systemd journal volatile (nothing written to disk)
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/family-vpn.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      Storage=volatile
+      RuntimeMaxUse=32M
+  notify: Restart journald
+
+- name: Create the Unbound systemd drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/unbound.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Order Unbound after the WireGuard interface at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/unbound.service.d/wireguard.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      # Unbound binds the tunnel IP, which only exists once wg0 is up.
+      After=wg-quick@wg0.service
+      Wants=wg-quick@wg0.service
+  notify:
+    - Reload systemd
+    - Restart unbound
+
+- name: Install device management scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /usr/local/sbin/{{ item }}
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - add-device.sh
+    - remove-device.sh
+    - list-devices.sh
+
+- name: Enable and start services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - wg-quick@wg0
+    - unbound

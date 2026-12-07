@@ -1,0 +1,6 @@
+---
+- name: Build the family WireGuard VPN server
+  hosts: vpn
+  become: true
+  roles:
+    - wireguard
